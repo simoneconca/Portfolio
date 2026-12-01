@@ -59,6 +59,27 @@
         ["$zero", "vale sempre 0"],
       ],
     },
+    vonneumann: {
+      title: "Macchina di von Neumann · pseudo-assembly",
+      comment: ";",
+      vn: true,
+      regs: ["A"], flags: [], pc: "PC", memCells: 0,
+      reference: [
+        ["LOD ind", "A ← RAM[ind]"],
+        ["LOD #num", "A ← num (il numero stesso)"],
+        ["LODI n", "A ← RAM[RAM[n]] (indiretto)"],
+        ["STO ind", "RAM[ind] ← A"],
+        ["ADD ind / #num", "A ← A + …"],
+        ["SUB ind / #num", "A ← A − …"],
+        ["MUL ind / #num", "A ← A × …"],
+        ["DIV ind / #num", "A ← A : … (divisione intera)"],
+        ["JMP ind", "PC ← ind (salta alla cella ind)"],
+        ["JMZ ind", "se A = 0: PC ← ind"],
+        ["NOP", "non fa niente"],
+        ["HLT", "ferma la macchina (fine)"],
+        ["DATA ind val", "all'avvio mette val nella cella ind"],
+      ],
+    },
   };
 
   /* ============================================================
@@ -81,6 +102,16 @@
       { label: "Memoria", code:
 "# salva e rileggi un valore in memoria\n    li $t0, 25\n    sw $t0, 0($zero)   # mem[0] = 25\n    lw $t1, 0($zero)   # t1 = mem[0]\n    addi $t1, $t1, 5\n    sw $t1, 4($zero)   # mem[1] = 30" },
     ],
+    vonneumann: [
+      { label: "Somma A + B", code:
+"; Somma due numeri e salva il risultato.\n; I dati stanno nelle celle 100, 101, 102;\n; il programma parte sempre dalla cella 0.\nDATA 100 15      ; primo numero\nDATA 101 23      ; secondo numero\nDATA 102 0       ; qui finira' la somma\n\nLOD 100          ; A <- RAM[100] = 15\nADD 101          ; A <- A + RAM[101] = 38\nSTO 102          ; RAM[102] <- A\nHLT" },
+      { label: "2 alla quinta", code:
+"; Calcola 2^5 moltiplicando per 2 cinque volte.\n; Non c'e' l'elevamento a potenza: serve un ciclo.\nDATA 20 2        ; la base\nDATA 21 5        ; l'esponente (contatore)\nDATA 22 1        ; il risultato (parte da 1, non da 0)\n\nLOD 22           ; cella 0: A <- risultato finora\nMUL 20           ; cella 1: A <- A x 2\nSTO 22           ; cella 2: salva il risultato\nLOD 21           ; cella 3: A <- esponente\nSUB #1           ; cella 4: esponente - 1\nSTO 21           ; cella 5: salva l'esponente\nJMZ 8            ; cella 6: esponente a zero? esci\nJMP 0            ; cella 7: no, rifai il prodotto\nHLT              ; cella 8: fine (risultato in RAM[22])" },
+      { label: "Somma di 3 (puntatore)", code:
+"; Somma RAM[101..103] dentro RAM[104] con un ciclo.\n; 105 e' il contatore, 106 il puntatore al prossimo numero.\nDATA 101 5\nDATA 102 7\nDATA 103 2\nDATA 104 0       ; somma\nDATA 105 3       ; contatore\nDATA 106 101     ; puntatore\n\nLODI 106         ; 0: A <- il numero puntato da 106\nADD 104          ; 1: A <- A + somma fatta finora\nSTO 104          ; 2: salva la somma\nLOD 106          ; 3: A <- il puntatore\nADD #1           ; 4: puntatore + 1\nSTO 106          ; 5: salva il puntatore\nLOD 105          ; 6: A <- il contatore\nSUB #1           ; 7: contatore - 1\nSTO 105          ; 8: salva il contatore\nJMZ 11           ; 9: contatore a zero? esci\nJMP 0            ; 10: no, torna all'inizio\nHLT              ; 11: fine (somma = 14 in RAM[104])" },
+      { label: "Conto alla rovescia", code:
+"; Fa scendere RAM[200] fino a 0 usando un ciclo.\nDATA 200 5\n\nLOD 200          ; 0: A <- il valore\nJMZ 5            ; 1: se e' gia' 0, esci\nSUB #1           ; 2: togli 1\nSTO 200          ; 3: salvalo\nJMP 0            ; 4: ricontrolla\nHLT              ; 5: fine" },
+    ],
   };
 
   /* ============================================================
@@ -94,6 +125,7 @@
   let runMode = false;     // true = mostra listing; false = textarea
 
   function freshMachine() {
+    if (arch === "vonneumann") return freshMachineVN();
     const regs = {};
     A.regs.forEach((r) => (regs[r] = 0));
     return { regs, flags: { ZF: 0, SF: 0, CF: 0, OF: 0 }, mem: new Array(A.memCells).fill(0),
@@ -104,6 +136,7 @@
      Parsing / assemblaggio
      ============================================================ */
   function assemble() {
+    if (arch === "vonneumann") return assembleVN();
     const src = $("editor").value;
     const cc = A.comment;
     const program = [], labels = {};
@@ -232,10 +265,12 @@
     const ins = assembled.program[m.pc];
     const op = ins.op, a = ins.args;
     let jumped = false;
+    if (arch === "vonneumann") m.ir = ins.text;
 
     try {
       if (arch === "emu8086") jumped = exec8086(op, a);
-      else jumped = execMips(op, a);
+      else if (arch === "mips") jumped = execMips(op, a);
+      else jumped = execVN(op, a);
     } catch (e) {
       m.error = `Riga ${ins.srcLine + 1}: ${e.message}`;
       return;
@@ -303,11 +338,103 @@
   }
 
   /* ============================================================
+     Macchina di von Neumann (accumulatore, RAM unica)
+     ============================================================ */
+  function assembleVN() {
+    const src = $("editor").value;
+    const prog = [], labels = {}, initialData = {};
+    let maxAddr = 0;
+    src.split("\n").forEach((raw, i) => {
+      let line = raw;
+      const ci = line.indexOf(";");
+      if (ci >= 0) line = line.slice(0, ci);
+      line = line.trim();
+      if (!line) return;
+      let lm;
+      while ((lm = line.match(/^([A-Za-z_.]\w*):\s*/))) {
+        if (lm[1].toLowerCase() !== "data") labels[lm[1].toLowerCase()] = prog.length;
+        line = line.slice(lm[0].length);
+      }
+      if (!line) return;
+      const sp = line.search(/\s/);
+      const first = (sp < 0 ? line : line.slice(0, sp));
+      const rest = sp < 0 ? "" : line.slice(sp + 1).trim();
+      if (first.toLowerCase() === "data") {
+        const parts = rest.replace("=", " ").trim().split(/\s+/);
+        const addr = parseInt(parts[0], 10);
+        const val = parts.length > 1 ? parseImm(parts[1]) : 0;
+        if (!isNaN(addr)) { initialData[addr] = (val === null ? 0 : val); if (addr > maxAddr) maxAddr = addr; }
+        return;
+      }
+      const op = first.toLowerCase();
+      const operand = rest.trim();
+      if (operand && !/^#/.test(operand) && /^-?\d+$/.test(operand)) {
+        const n = parseInt(operand, 10); if (n > maxAddr) maxAddr = n;
+      }
+      prog.push({ srcLine: i, op, args: operand ? [operand] : [], text: op.toUpperCase() + (operand ? " " + operand : "") });
+    });
+    const ramSize = Math.min(256, Math.max(prog.length, maxAddr + 1, 8));
+    assembled = { program: prog, labels, initialData, ramSize, vn: true };
+    dirty = false;
+  }
+
+  function freshMachineVN() {
+    const size = assembled && assembled.ramSize ? assembled.ramSize : 8;
+    const ram = new Array(size).fill(0);
+    if (assembled && assembled.initialData) {
+      for (const k in assembled.initialData) { const i = +k; if (i >= 0 && i < size) ram[i] = assembled.initialData[k]; }
+    }
+    return { A: 0, pc: 0, ir: null, ram, halted: false, steps: 0, error: null, changed: { regs: [], mem: [], flags: [] } };
+  }
+
+  function vnAddr(arg) {
+    arg = arg.trim();
+    if (/^#/.test(arg)) throw new Error("qui serve un indirizzo di cella, non un #numero: " + arg);
+    if (/^-?\d+$/.test(arg)) return parseInt(arg, 10);
+    const t = assembled.labels[arg.toLowerCase()];
+    if (t !== undefined) return t;
+    throw new Error("indirizzo o etichetta non valido: " + arg);
+  }
+  function vnCheckAddr(n) {
+    if (n < 0 || n >= m.ram.length) throw new Error("indirizzo fuori dalla RAM: " + n);
+    return n;
+  }
+  function vnCheckProg(n) {
+    if (n < 0 || n >= assembled.program.length) throw new Error("salto alla cella " + n + ": lì non c'è un'istruzione");
+    return n;
+  }
+  function vnOperand(arg) {
+    arg = arg.trim();
+    if (/^#/.test(arg)) { const v = parseImm(arg.slice(1)); if (v === null) throw new Error("numero non valido: " + arg); return v; }
+    return m.ram[vnCheckAddr(vnAddr(arg))];
+  }
+
+  function execVN(op, a) {
+    const need = (n) => { if (a.length < n) throw new Error("manca l'operando per " + op.toUpperCase()); };
+    const chA = () => m.changed.regs.push("A");
+    switch (op) {
+      case "lod": need(1); m.A = vnOperand(a[0]); chA(); return false;
+      case "lodi": { need(1); const n = vnCheckAddr(vnAddr(a[0])); const x = vnCheckAddr(m.ram[n]); m.A = m.ram[x]; chA(); return false; }
+      case "sto": { need(1); if (/^#/.test(a[0])) throw new Error("STO vuole un indirizzo di cella, non un #numero"); const n = vnCheckAddr(vnAddr(a[0])); m.ram[n] = m.A; m.changed.mem.push(n); return false; }
+      case "add": need(1); m.A = m.A + vnOperand(a[0]); chA(); return false;
+      case "sub": need(1); m.A = m.A - vnOperand(a[0]); chA(); return false;
+      case "mul": need(1); m.A = m.A * vnOperand(a[0]); chA(); return false;
+      case "div": { need(1); const d = vnOperand(a[0]); if (d === 0) throw new Error("divisione per zero"); m.A = Math.trunc(m.A / d); chA(); return false; }
+      case "jmp": need(1); m.pc = vnCheckProg(vnAddr(a[0])); return true;
+      case "jmz": need(1); if (m.A === 0) { m.pc = vnCheckProg(vnAddr(a[0])); return true; } return false;
+      case "nop": return false;
+      case "hlt": m.halted = true; return false;
+      default: throw new Error("istruzione sconosciuta: " + op.toUpperCase());
+    }
+  }
+
+  /* ============================================================
      Rendering
      ============================================================ */
   function hex(v) { return "0x" + wrap(v).toString(16).toUpperCase().padStart(A.hexpad, "0"); }
 
   function renderListing() {
+    if (arch === "vonneumann") return renderListingVN();
     const src = $("editor").value.split("\n");
     const curLine = (!m.halted && !m.error && assembled.program[m.pc]) ? assembled.program[m.pc].srcLine : -1;
     const cc = A.comment;
@@ -324,6 +451,11 @@
   }
 
   function renderState() {
+    if (arch === "vonneumann") return renderStateVN();
+    const labelsEl = document.querySelectorAll(".state-label");
+    if (labelsEl[0]) labelsEl[0].textContent = "Registri";
+    if (labelsEl[2]) labelsEl[2].textContent = "Memoria dati";
+    $("memory").classList.remove("vn-ram");
     // registri
     let rh = `<div class="reg pc"><span class="reg-name">${A.pc}</span><span class="reg-val">${m.halted ? "—" : m.pc}</span></div>`;
     rh += A.regs.map((r) => {
@@ -349,6 +481,63 @@
       const addr = arch === "mips" ? i * 4 : i;
       return `<div class="mem-cell${ch}"><div class="mem-addr">[${addr}]</div><div class="mem-val">${v}</div></div>`;
     }).join("");
+  }
+
+  function renderStateVN() {
+    const labelsEl = document.querySelectorAll(".state-label");
+    if (labelsEl[0]) labelsEl[0].textContent = "Registri (A · PC · IR)";
+    if (labelsEl[2]) labelsEl[2].textContent = "RAM · programma + dati";
+    $("flagsBlock").hidden = true;
+
+    const aCh = m.changed.regs.indexOf("A") >= 0 ? " changed" : "";
+    let rh = `<div class="reg pc"><span class="reg-name">PC</span><span class="reg-val">${m.halted ? "—" : m.pc}</span></div>`;
+    rh += `<div class="reg${aCh}"><div class="reg-name">A</div><div class="reg-val">${m.A}</div><div class="reg-hex">accumulatore</div></div>`;
+    rh += `<div class="reg"><div class="reg-name">IR</div><div class="reg-val">${m.ir ? esc(m.ir) : "—"}</div><div class="reg-hex">istruzione corrente</div></div>`;
+    $("registers").innerHTML = rh;
+
+    $("memory").classList.add("vn-ram");
+    const progLen = assembled.program.length;
+    const curCell = (!m.halted && !m.error && m.pc < progLen) ? m.pc : -1;
+    const set = new Set();
+    for (let i = 0; i < progLen; i++) set.add(i);
+    for (const k in assembled.initialData) set.add(+k);
+    m.ram.forEach((v, i) => { if (v !== 0) set.add(i); });
+    m.changed.mem.forEach((i) => set.add(i));
+    const addrs = Array.from(set).filter((a) => a >= 0 && a < m.ram.length).sort((x, y) => x - y);
+
+    let html = '<div class="ram-legend"><span class="lg prog">programma</span><span class="lg data">dati</span><span class="lg cur">cella corrente (PC)</span></div>';
+    let prev = null;
+    addrs.forEach((a) => {
+      if (prev !== null && a !== prev + 1) html += '<div class="ram-gap">⋯</div>';
+      const isProg = a < progLen;
+      const ch = m.changed.mem.indexOf(a) >= 0 ? " changed" : "";
+      const cur = a === curCell ? " current" : "";
+      const content = isProg ? esc(assembled.program[a].text) : m.ram[a];
+      html += `<div class="ram-cell ${isProg ? "prog" : "data"}${ch}${cur}"><div class="ram-addr">${a}</div><div class="ram-content">${content}</div></div>`;
+      prev = a;
+    });
+    $("memory").innerHTML = html;
+  }
+
+  function renderListingVN() {
+    const src = $("editor").value.split("\n");
+    const prog = assembled.program;
+    const cellOf = {};
+    prog.forEach((ins, idx) => { cellOf[ins.srcLine] = idx; });
+    const curLine = (!m.halted && !m.error && prog[m.pc]) ? prog[m.pc].srcLine : -1;
+    let html = "";
+    src.forEach((raw, i) => {
+      const trimmed = raw.trim();
+      let cls = "row";
+      if (i === curLine) cls += " current";
+      const isData = /^data\b/i.test(trimmed);
+      if (trimmed.startsWith(";")) cls += " comment";
+      else if (/^[A-Za-z_.]\w*:/.test(trimmed) && !isData) cls += " label";
+      const cell = cellOf[i];
+      const gutter = (cell !== undefined) ? String(cell).padStart(2, "0") : "";
+      html += `<div class="${cls}"><span class="ln">${gutter}</span><span class="src">${esc(raw) || "&nbsp;"}</span></div>`;
+    });
+    $("listing").innerHTML = html;
   }
 
   function setStatus(msg, kind) {
@@ -419,7 +608,8 @@
       `<button type="button" class="example-chip" data-i="${i}">${esc(e.label)}</button>`).join("");
   }
   function renderReference() {
-    $("refTitle").textContent = "Istruzioni · " + (arch === "mips" ? "MIPS" : "emu8086");
+    const shortName = { emu8086: "emu8086", mips: "MIPS", vonneumann: "von Neumann" };
+    $("refTitle").textContent = "Istruzioni · " + (shortName[arch] || arch);
     $("reference").innerHTML = A.reference.map((r) =>
       `<div class="ref-item"><code>${esc(r[0])}</code><span>${esc(r[1])}</span></div>`).join("");
     $("archTitle").textContent = A.title;
@@ -429,6 +619,7 @@
     $("editor").value = EXAMPLES[arch][i].code;
     dirty = true;
     enterEditMode();
+    if (arch === "vonneumann") { try { assemble(); } catch (e) {} }
     m = freshMachine();
     renderState();
     setStatus("Esempio caricato · premi Step o Esegui", "");

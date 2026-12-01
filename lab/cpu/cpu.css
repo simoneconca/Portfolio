@@ -139,6 +139,41 @@
 .mem-val { font-family: var(--font-mono); font-size: 0.8rem; color: var(--ink); }
 .mem-cell.changed { border-color: var(--accent); background: var(--accent-wash); }
 
+/* ---------- RAM von Neumann (programma + dati) ---------- */
+.hw-crosslink { margin-top: 0.75rem; font-size: 0.92rem; color: var(--ink-soft); }
+.hw-crosslink a { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--accent-wash); }
+.hw-crosslink a:hover { border-bottom-color: var(--accent); }
+
+.memory.vn-ram { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.ram-legend {
+  grid-column: 1 / -1;
+  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem;
+  font-family: var(--font-mono); font-size: 0.66rem; color: var(--ink-faint);
+  margin-bottom: 0.1rem;
+}
+.ram-legend .lg { display: inline-flex; align-items: center; gap: 0.35rem; }
+.ram-legend .lg::before { content: ""; width: 0.7rem; height: 0.7rem; border-radius: 3px; border: 1px solid var(--line); }
+.ram-legend .lg.prog::before { background: var(--bg-sunk); }
+.ram-legend .lg.data::before { background: var(--bg); }
+.ram-legend .lg.cur::before { background: var(--accent); border-color: var(--accent); }
+
+.ram-cell {
+  border: 1px solid var(--line); border-radius: 7px;
+  padding: 0.35rem 0.45rem; background: var(--bg);
+  display: flex; flex-direction: column; gap: 0.12rem;
+  transition: border-color 0.25s var(--ease), background-color 0.25s var(--ease);
+}
+.ram-cell .ram-addr { font-family: var(--font-mono); font-size: 0.6rem; color: var(--ink-faint); }
+.ram-cell .ram-content { font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ram-cell.prog { background: var(--bg-sunk); }
+.ram-cell.prog .ram-content { color: var(--accent); }
+.ram-cell.data .ram-content { font-weight: 600; }
+.ram-cell.changed { border-color: var(--accent); background: var(--accent-wash); }
+.ram-cell.current { border-color: var(--accent); background: var(--accent); }
+.ram-cell.current .ram-addr, .ram-cell.current .ram-content { color: var(--accent-ink); }
+.ram-cell.current.changed { background: var(--accent); }
+.ram-gap { align-self: center; justify-self: center; color: var(--ink-faint); font-family: var(--font-mono); }
+
 /* ---------- Riferimento ---------- */
 .reference { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.5rem 1.25rem; }
 .ref-item {

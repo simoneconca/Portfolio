@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="CPU & Assembly Visualizer — scrivi assembly emu8086 o MIPS ed eseguilo passo per passo, osservando registri, flag e memoria.">
+  <meta name="description" content="CPU & Assembly Visualizer — scrivi assembly emu8086, MIPS o pseudo-assembly di von Neumann ed eseguilo passo per passo, osservando registri, flag e memoria.">
   <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#100f0c" media="(prefers-color-scheme: dark)">
   <title>Simone Conca - LAB - CPU &amp; Assembly Visualizer</title>
@@ -60,7 +60,8 @@
           <a href="../">Lab</a><span class="sep">/</span><span class="current">CPU &amp; Assembly Visualizer</span>
         </nav>
         <h1>CPU &amp; Assembly Visualizer</h1>
-        <p class="lead">Scrivi un programma in <strong>assembly</strong> ed eseguilo un'istruzione alla volta: vedi i <strong>registri</strong>, i <strong>flag</strong> e la <strong>memoria</strong> cambiare in tempo reale. Scegli tra due architetture — <strong>emu8086</strong> (Intel x86) e <strong>MIPS</strong> — con la loro sintassi.</p>
+        <p class="lead">Scrivi un programma in <strong>assembly</strong> ed eseguilo un'istruzione alla volta: vedi i <strong>registri</strong>, i <strong>flag</strong> e la <strong>memoria</strong> cambiare in tempo reale. Scegli tra tre architetture — <strong>emu8086</strong> (Intel x86), <strong>MIPS</strong> e lo <strong>pseudo-assembly di von Neumann</strong> (accumulatore, LOD/STO/ADD, celle di RAM).</p>
+        <p class="hw-crosslink">🧠 Lo pseudo-assembly è quello della <a href="../vonneumann/">Macchina di von Neumann</a>: lì vedi la teoria (fetch-execute, PC, IR), qui lo esegui davvero passo per passo.</p>
       </div>
     </section>
 
@@ -72,6 +73,7 @@
             <div class="seg" id="archSeg" role="group" aria-label="Architettura">
               <button type="button" data-arch="emu8086" class="seg-btn active">emu8086 · x86</button>
               <button type="button" data-arch="mips" class="seg-btn">MIPS</button>
+              <button type="button" data-arch="vonneumann" class="seg-btn">von Neumann · pseudo</button>
             </div>
           </div>
           <div class="control-group examples-inline">
