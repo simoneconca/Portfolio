@@ -77,7 +77,8 @@
         ["JMZ ind", "se A = 0: PC ← ind"],
         ["NOP", "non fa niente"],
         ["HLT", "ferma la macchina (fine)"],
-        ["DATA ind val", "all'avvio mette val nella cella ind"],
+        ["DATA ind v1 v2 …", "riempie celle consecutive da ind"],
+        ["DATA ind v*N", "N copie di v (es. 0*50 per un array)"],
       ],
     },
   };
@@ -111,6 +112,8 @@
 "; Somma RAM[101..103] dentro RAM[104] con un ciclo.\n; 105 e' il contatore, 106 il puntatore al prossimo numero.\nDATA 101 5\nDATA 102 7\nDATA 103 2\nDATA 104 0       ; somma\nDATA 105 3       ; contatore\nDATA 106 101     ; puntatore\n\nLODI 106         ; 0: A <- il numero puntato da 106\nADD 104          ; 1: A <- A + somma fatta finora\nSTO 104          ; 2: salva la somma\nLOD 106          ; 3: A <- il puntatore\nADD #1           ; 4: puntatore + 1\nSTO 106          ; 5: salva il puntatore\nLOD 105          ; 6: A <- il contatore\nSUB #1           ; 7: contatore - 1\nSTO 105          ; 8: salva il contatore\nJMZ 11           ; 9: contatore a zero? esci\nJMP 0            ; 10: no, torna all'inizio\nHLT              ; 11: fine (somma = 14 in RAM[104])" },
       { label: "Conto alla rovescia", code:
 "; Fa scendere RAM[200] fino a 0 usando un ciclo.\nDATA 200 5\n\nLOD 200          ; 0: A <- il valore\nJMZ 5            ; 1: se e' gia' 0, esci\nSUB #1           ; 2: togli 1\nSTO 200          ; 3: salvalo\nJMP 0            ; 4: ricontrolla\nHLT              ; 5: fine" },
+      { label: "Somma di un array", code:
+"; Somma TUTTI i numeri di un array con un ciclo for.\n; L'array e' una sola riga DATA: tanti valori di fila.\n; Qui 6 numeri nelle celle 100..105; cambia la lista\n; e il contatore e funziona con quanti numeri vuoi.\nDATA 100 4 8 15 16 23 42   ; l'array (6 valori)\nDATA 200 0        ; somma (parte da 0)\nDATA 201 6        ; contatore = quanti numeri\nDATA 202 100      ; puntatore al prossimo numero\n\nLODI 202         ; 0: A <- numero puntato dall'array\nADD 200          ; 1: A <- A + somma finora\nSTO 200          ; 2: salva la somma\nLOD 202          ; 3: A <- puntatore\nADD #1           ; 4: puntatore + 1\nSTO 202          ; 5: salva il puntatore\nLOD 201          ; 6: A <- contatore\nSUB #1           ; 7: contatore - 1\nSTO 201          ; 8: salva il contatore\nJMZ 11           ; 9: finito? esci\nJMP 0            ; 10: no, prossimo numero\nHLT              ; 11: fine (somma = 108 in RAM[200])" },
     ],
   };
 
@@ -264,6 +267,7 @@
     m.changed = { regs: [], mem: [], flags: [] };
     const ins = assembled.program[m.pc];
     const op = ins.op, a = ins.args;
+    const pcBefore = m.pc;
     let jumped = false;
     if (arch === "vonneumann") m.ir = ins.text;
 
@@ -276,6 +280,12 @@
       return;
     }
     m.steps++;
+    if (arch === "vonneumann") {
+      if (m.trace.length < 500) {
+        const mc = m.changed.mem.length ? `RAM[${m.changed.mem[0]}] = ${m.ram[m.changed.mem[0]]}` : "—";
+        m.trace.push({ n: m.steps, pc: pcBefore, ir: ins.text, a: m.A, mem: mc });
+      } else { m.traceTrunc = true; }
+    }
     if (!jumped) m.pc++;
     if (m.pc >= assembled.program.length) m.halted = true;
   }
@@ -360,10 +370,23 @@
       const first = (sp < 0 ? line : line.slice(0, sp));
       const rest = sp < 0 ? "" : line.slice(sp + 1).trim();
       if (first.toLowerCase() === "data") {
-        const parts = rest.replace("=", " ").trim().split(/\s+/);
+        // DATA ind v1 v2 v3 ...   → riempie celle consecutive da ind
+        // ogni valore puo' essere "v*N" = v ripetuto N volte (es. 0*50)
+        const parts = rest.replace("=", " ").trim().split(/[\s,]+/).filter(Boolean);
         const addr = parseInt(parts[0], 10);
-        const val = parts.length > 1 ? parseImm(parts[1]) : 0;
-        if (!isNaN(addr)) { initialData[addr] = (val === null ? 0 : val); if (addr > maxAddr) maxAddr = addr; }
+        if (!isNaN(addr)) {
+          let cur = addr;
+          for (let pi = 1; pi < parts.length; pi++) {
+            const tok = parts[pi];
+            let vtok = tok, count = 1;
+            const star = tok.indexOf("*");
+            if (star >= 0) { vtok = tok.slice(0, star); count = parseInt(tok.slice(star + 1), 10); if (isNaN(count) || count < 1) count = 1; }
+            const v = parseImm(vtok);
+            const val = (v === null ? 0 : v);
+            for (let c = 0; c < count && cur < 100000; c++) { initialData[cur] = val; if (cur > maxAddr) maxAddr = cur; cur++; }
+          }
+          if (parts.length === 1) { initialData[addr] = 0; if (addr > maxAddr) maxAddr = addr; } // riserva una cella vuota
+        }
         return;
       }
       const op = first.toLowerCase();
@@ -384,7 +407,7 @@
     if (assembled && assembled.initialData) {
       for (const k in assembled.initialData) { const i = +k; if (i >= 0 && i < size) ram[i] = assembled.initialData[k]; }
     }
-    return { A: 0, pc: 0, ir: null, ram, halted: false, steps: 0, error: null, changed: { regs: [], mem: [], flags: [] } };
+    return { A: 0, pc: 0, ir: null, ram, halted: false, steps: 0, error: null, trace: [], traceTrunc: false, changed: { regs: [], mem: [], flags: [] } };
   }
 
   function vnAddr(arg) {
@@ -456,6 +479,7 @@
     if (labelsEl[0]) labelsEl[0].textContent = "Registri";
     if (labelsEl[2]) labelsEl[2].textContent = "Memoria dati";
     $("memory").classList.remove("vn-ram");
+    $("traceSection").hidden = true;
     // registri
     let rh = `<div class="reg pc"><span class="reg-name">${A.pc}</span><span class="reg-val">${m.halted ? "—" : m.pc}</span></div>`;
     rh += A.regs.map((r) => {
@@ -498,12 +522,23 @@
     $("memory").classList.add("vn-ram");
     const progLen = assembled.program.length;
     const curCell = (!m.halted && !m.error && m.pc < progLen) ? m.pc : -1;
-    const set = new Set();
-    for (let i = 0; i < progLen; i++) set.add(i);
-    for (const k in assembled.initialData) set.add(+k);
-    m.ram.forEach((v, i) => { if (v !== 0) set.add(i); });
-    m.changed.mem.forEach((i) => set.add(i));
-    const addrs = Array.from(set).filter((a) => a >= 0 && a < m.ram.length).sort((x, y) => x - y);
+    // celle "essenziali": programma, celle non-zero, celle appena cambiate, cella corrente
+    const essential = new Set();
+    for (let i = 0; i < progLen; i++) essential.add(i);
+    m.ram.forEach((v, i) => { if (v !== 0) essential.add(i); });
+    m.changed.mem.forEach((i) => essential.add(i));
+    if (curCell >= 0) essential.add(curCell);
+    // celle dati dichiarate ma ancora a zero: mostrate solo fino a un tetto (array grandi non invadono)
+    const optional = [];
+    for (const k in assembled.initialData) { const a = +k; if (a >= 0 && a < m.ram.length && !essential.has(a)) optional.push(a); }
+    optional.sort((x, y) => x - y);
+    const CAP = 72;
+    let addrs = Array.from(essential).filter((a) => a >= 0 && a < m.ram.length);
+    const room = Math.max(0, CAP - addrs.length);
+    let hiddenZeros = 0;
+    if (optional.length > room) { hiddenZeros = optional.length - room; addrs = addrs.concat(optional.slice(0, room)); }
+    else { addrs = addrs.concat(optional); }
+    addrs.sort((x, y) => x - y);
 
     let html = '<div class="ram-legend"><span class="lg prog">programma</span><span class="lg data">dati</span><span class="lg cur">cella corrente (PC)</span></div>';
     let prev = null;
@@ -516,7 +551,27 @@
       html += `<div class="ram-cell ${isProg ? "prog" : "data"}${ch}${cur}"><div class="ram-addr">${a}</div><div class="ram-content">${content}</div></div>`;
       prev = a;
     });
+    if (hiddenZeros > 0) html += `<div class="ram-gap">+${hiddenZeros} celle a 0</div>`;
     $("memory").innerHTML = html;
+
+    renderTraceVN();
+  }
+
+  function renderTraceVN() {
+    $("traceSection").hidden = false;
+    if (!m.trace || !m.trace.length) {
+      $("trace").innerHTML = '<p class="trace-empty">Premi <b>▸ Step</b> o <b>▶ Esegui tutto</b>: ogni istruzione eseguita aggiunge una riga, come la tabella di tracciamento sul quaderno.</p>';
+      return;
+    }
+    const rows = m.trace.map((t, i) => {
+      const last = i === m.trace.length - 1 ? " class=\"trace-last\"" : "";
+      return `<tr${last}><td>${t.n}</td><td class="tc">${String(t.pc).padStart(2, "0")}</td><td class="ti">${esc(t.ir)}</td><td class="ta">${t.a}</td><td class="tm">${esc(t.mem)}</td></tr>`;
+    }).join("");
+    const note = m.traceTrunc ? '<p class="trace-empty">… tabella troncata alle prime 500 righe.</p>' : "";
+    $("trace").innerHTML =
+      '<div class="trace-scroll"><table class="trace-table"><thead><tr>' +
+      '<th>Passo</th><th>PC</th><th>Istruzione</th><th>A</th><th>RAM modificata</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>' + note;
   }
 
   function renderListingVN() {
